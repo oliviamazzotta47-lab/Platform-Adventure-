@@ -77,3 +77,89 @@ test('store save flushes passive earnings that the autosave throttle skipped, an
     delete globalThis.localStorage
   }
 })
+
+test('store save retries after a failed persist so unsaved wallet changes are not dropped', () => {
+  const saved = {}
+  let shouldThrow = true
+  const originalNow = performance.now
+  let now = 10_000
+
+  globalThis.localStorage = {
+    getItem: (key) => saved[key] ?? null,
+    setItem: (key, value) => {
+      if (shouldThrow) {
+        throw new Error('quota exceeded')
+      }
+      saved[key] = value
+    },
+  }
+  performance.now = () => now
+
+  try {
+    const store = createGameStore()
+    store.mine()
+    assert.equal(saved['btc-clicker-save'], undefined)
+    assert.equal(store.getState().bitcoins, 1)
+
+    store.save()
+    assert.equal(saved['btc-clicker-save'], undefined)
+
+    shouldThrow = false
+    store.save()
+    assert.equal(JSON.parse(saved['btc-clicker-save']).bitcoins, 1)
+  } finally {
+    performance.now = originalNow
+    delete globalThis.localStorage
+  }
+})
+
+test('mine force-persists inside the autosave throttle window', () => {
+  const saved = {}
+  const originalNow = performance.now
+  let now = 10_000
+
+  globalThis.localStorage = {
+    getItem: (key) => saved[key] ?? null,
+    setItem: (key, value) => {
+      saved[key] = value
+    },
+  }
+  performance.now = () => now
+
+  try {
+    const store = createGameStore()
+    store.mine()
+    assert.equal(JSON.parse(saved['btc-clicker-save']).bitcoins, 1)
+
+    now += 200
+    store.mine()
+    assert.equal(JSON.parse(saved['btc-clicker-save']).bitcoins, 2)
+  } finally {
+    performance.now = originalNow
+    delete globalThis.localStorage
+  }
+})
+
+test('buyUpgrade does not persist when the purchase is a no-op', () => {
+  const saved = {}
+  const originalNow = performance.now
+  performance.now = () => 10_000
+
+  globalThis.localStorage = {
+    getItem: (key) => saved[key] ?? null,
+    setItem: (key, value) => {
+      saved[key] = value
+    },
+  }
+
+  try {
+    const store = createGameStore()
+    store.buyUpgrade('gpu-rig')
+
+    assert.equal(store.getState().upgrades['gpu-rig'], 0)
+    assert.equal(saved['btc-clicker-save'], undefined)
+  } finally {
+    performance.now = originalNow
+    delete globalThis.localStorage
+  }
+})

@@ -155,3 +155,80 @@ test('purchaseUpgrade is a no-op when the wallet amount is not a finite number',
 
   assert.equal(purchaseUpgrade(brokenState, 'gpu-rig'), brokenState)
 })
+
+test('purchaseUpgrade is a no-op when the wallet cannot cover the cost, and succeeds at exact cost', () => {
+  const tooPoor = {
+    ...createInitialGameState(),
+    bitcoins: 9,
+  }
+  const exactFunds = {
+    ...createInitialGameState(),
+    bitcoins: 10,
+  }
+
+  assert.equal(purchaseUpgrade(tooPoor, 'gpu-rig'), tooPoor)
+
+  const purchased = purchaseUpgrade(exactFunds, 'gpu-rig')
+  assert.equal(purchased.bitcoins, 0)
+  assert.equal(purchased.upgrades['gpu-rig'], 1)
+  assert.equal(purchased.passiveRate, 0.2)
+})
+
+test('advanceGame ignores zero and negative elapsed time', () => {
+  const stateWithPassiveIncome = purchaseUpgrade(
+    {
+      ...createInitialGameState(),
+      bitcoins: 15,
+    },
+    'gpu-rig',
+  )
+
+  assert.equal(advanceGame(stateWithPassiveIncome, 0), stateWithPassiveIncome)
+  assert.equal(advanceGame(stateWithPassiveIncome, -250), stateWithPassiveIncome)
+})
+
+test('saveGameState returns false when localStorage throws and true on a successful write', () => {
+  const state = createInitialGameState()
+
+  globalThis.localStorage = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error('quota exceeded')
+    },
+  }
+  assert.equal(saveGameState(state), false)
+
+  const store = {}
+  globalThis.localStorage = {
+    getItem: (key) => store[key] ?? null,
+    setItem: (key, value) => {
+      store[key] = value
+    },
+  }
+  assert.equal(saveGameState(state), true)
+  assert.ok(store['btc-clicker-save'])
+
+  delete globalThis.localStorage
+})
+
+test('loadGameState returns null for malformed JSON, thrown storage, or overflow amounts', () => {
+  const store = { 'btc-clicker-save': '{not-json' }
+  globalThis.localStorage = {
+    getItem: (key) => store[key] ?? null,
+    setItem: () => {},
+  }
+  assert.equal(loadGameState(), null)
+
+  store['btc-clicker-save'] = '{"bitcoins":1e999,"totalMined":0,"upgrades":{}}'
+  assert.equal(loadGameState(), null)
+
+  globalThis.localStorage = {
+    getItem: () => {
+      throw new Error('storage blocked')
+    },
+    setItem: () => {},
+  }
+  assert.equal(loadGameState(), null)
+
+  delete globalThis.localStorage
+})
